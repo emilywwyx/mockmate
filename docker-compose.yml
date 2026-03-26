@@ -1,0 +1,40 @@
+version: '3.9'
+services:
+  backend-node:
+    build: ./backend-node
+    container_name: mockmate-node
+    working_dir: /app
+    volumes:
+      - ./backend-node:/app
+    command: sh -c "npm install && npm run dev"
+    ports:
+      - "5001:5001"
+
+  backend-flask:
+    build: ./backend-flask
+    container_name: mockmate-flask
+    working_dir: /app
+    environment:
+      - NODE_SERVICE_URL=http://backend-node:5001
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - ./backend-flask:/app
+    command: sh -c "pip install -r requirements.txt && python app.py"
+    ports:
+      - "5000:5000"
+    depends_on:
+      - backend-node
+
+  frontend:
+    build: ./frontend
+    container_name: mockmate-frontend
+    working_dir: /app
+    environment:
+      - VITE_API_BASE_URL=http://localhost:5000/api
+    volumes:
+      - ./frontend:/app
+    command: sh -c "npm install && npm run dev"
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend-flask
