@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 CORS(app)
 
-llm = LLMClient(api_key=os.getenv("OPENAI_API_KEY"))
+llm = LLMClient()  # provider, model and key come from LLM_* / OPENAI_* env vars
 
 NODE_SERVICE_URL = os.getenv("NODE_SERVICE_URL", "http://127.0.0.1:5001").rstrip("/")
 
@@ -266,7 +266,7 @@ def seed_demo_data() -> None:
 
 @app.get("/api/health")
 def health() -> Any:
-    return jsonify({"status": "ok", "llmMode": "mock" if llm.mock_mode else "openai"})
+    return jsonify({"status": "ok", "llmMode": "mock" if llm.mock_mode else "live", "model": None if llm.mock_mode else llm.model})
 
 
 @app.get("/api/dashboard")

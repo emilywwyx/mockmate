@@ -17,6 +17,10 @@ services:
     environment:
       - NODE_SERVICE_URL=http://backend-node:5001
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-}
     volumes:
       - ./backend-flask:/app
     command: sh -c "pip install -r requirements.txt && python app.py"

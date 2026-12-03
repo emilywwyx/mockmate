@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import re
@@ -12,6 +13,63 @@ from typing import Any
 from sample_data import DEFAULT_PROBLEM, PROBLEMS_BY_KEY
 
 from state_machine import NEXT_STAGE, STAGE_MACHINE, STAGES
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT_SECONDS = 10.0
+DEFAULT_BASE_URL = 'https://api.openai.com/v1'
+DEFAULT_MODEL = 'gpt-4o-mini'
+
+
+def _env(*names: str) -> str | None:
+    """First non-empty value among the given environment variables."""
+    for name in names:
+        value = os.getenv(name, '').strip()
+        if value:
+            return value
+    return None
+
+NEXT_REPLY_SCHEMA: dict[str, Any] = {
+    'name': 'interviewer_turn',
+    'strict': True,
+    'schema': {
+        'type': 'object',
+        'properties': {
+            'reply': {'type': 'string', 'description': 'What the interviewer says next.'},
+            'next_stage': {'type': 'string', 'enum': STAGES, 'description': 'The interview stage after this turn.'},
+        },
+        'required': ['reply', 'next_stage'],
+        'additionalProperties': False,
+    },
+}
+
+_STRING_LIST = {'type': 'array', 'items': {'type': 'string'}}
+FEEDBACK_SCHEMA: dict[str, Any] = {
+    'name': 'interview_feedback',
+    'strict': True,
+    'schema': {
+        'type': 'object',
+        'properties': {
+            'overallScore': {'type': 'integer'},
+            'communicationScore': {'type': 'integer'},
+            'problemSolvingScore': {'type': 'integer'},
+            'technicalScore': {'type': 'integer'},
+            'strengths': _STRING_LIST,
+            'improvements': _STRING_LIST,
+            'missedEdgeCases': _STRING_LIST,
+            'suggestedTopics': _STRING_LIST,
+            'communicationFeedback': {'type': 'string'},
+            'problemSolvingFeedback': {'type': 'string'},
+        },
+        'required': [
+            'overallScore', 'communicationScore', 'problemSolvingScore', 'technicalScore',
+            'strengths', 'improvements', 'missedEdgeCases', 'suggestedTopics',
+            'communicationFeedback', 'problemSolvingFeedback',
+        ],
+        'additionalProperties': False,
+    },
+}
+
 
 ACK_WORDS = {'ok', 'okay', 'thanks', 'thank you', 'got it', 'sure', 'sounds good', 'cool', 'understood'}
 LOW_CONFIDENCE = {'i do not know', "i don't know", 'not sure', 'no idea', 'idk'}
@@ -55,10 +113,20 @@ class LLMClient:
     api_key: str | None = None
     model: str | None = None
     base_url: str | None = None
+    timeout: float | None = None
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
-        self.model = self.model or os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
-        self.base_url = self.base_url or os.getenv('OPENAI_BASE_URL', 'https://api.openai.com/v1')
+        # Any OpenAI-compatible Chat Completions endpoint works: OpenAI by
+        # default, or e.g. Gemini at https://generativelanguage.googleapis.com/v1beta/openai/
+        # The LLM_* variables win; the OPENAI_* names are still read for compatibility.
+        self.api_key = self.api_key or _env('LLM_API_KEY', 'OPENAI_API_KEY')
+        self.model = self.model or _env('LLM_MODEL', 'OPENAI_MODEL') or DEFAULT_MODEL
+        self.base_url = self.base_url or _env('LLM_BASE_URL', 'OPENAI_BASE_URL') or DEFAULT_BASE_URL
+        if self.timeout is None:
+            self.timeout = float(_env('LLM_TIMEOUT_SECONDS', 'OPENAI_TIMEOUT_SECONDS') or DEFAULT_TIMEOUT_SECONDS)
+        # Optional, for thinking models: e.g. 'low' keeps Gemini 3.x flash under the timeout.
+        self.reasoning_effort = self.reasoning_effort or _env('LLM_REASONING_EFFORT')
 
     @property
     def mock_mode(self) -> bool:
@@ -85,7 +153,8 @@ class LLMClient:
             return self._mock_next_reply(stage, user_message, code, language=language, session=session, transcript=transcript or [], problem=problem)
         try:
             return self._openai_next_reply(stage, user_message, code, language=language, session=session, transcript=transcript or [], problem=problem)
-        except Exception:
+        except Exception as exc:
+            logger.warning('LLM next_reply failed, using mock interviewer: %s', exc)
             return self._mock_next_reply(stage, user_message, code, language=language, session=session, transcript=transcript or [], problem=problem)
 
     def hint(self, stage: str, topic: str, problem: dict[str, Any] | None = None, transcript: list[dict[str, Any]] | None = None, code: str = '') -> str:
@@ -93,7 +162,8 @@ class LLMClient:
             return self._mock_hint(stage, topic, problem, code)
         try:
             return self._openai_hint(stage, topic, problem=problem, transcript=transcript or [], code=code)
-        except Exception:
+        except Exception as exc:
+            logger.warning('LLM hint failed, using mock hint: %s', exc)
             return self._mock_hint(stage, topic, problem, code)
 
     def generate_feedback(self, session: dict[str, Any], transcript: list[dict[str, Any]], code: str = '') -> dict[str, Any]:
@@ -101,11 +171,17 @@ class LLMClient:
             return self._mock_feedback(session, transcript, code)
         try:
             return self._openai_feedback(session, transcript, code)
-        except Exception:
+        except Exception as exc:
+            logger.warning('LLM feedback failed, using mock feedback: %s', exc)
             return self._mock_feedback(session, transcript, code)
 
-    def _openai_chat(self, messages: list[dict[str, str]], temperature: float = 0.3) -> str:
-        payload = json.dumps({'model': self.model, 'messages': messages, 'temperature': temperature}).encode('utf-8')
+    def _openai_chat(self, messages: list[dict[str, str]], temperature: float = 0.3, json_schema: dict[str, Any] | None = None) -> str:
+        body: dict[str, Any] = {'model': self.model, 'messages': messages, 'temperature': temperature}
+        if self.reasoning_effort:
+            body['reasoning_effort'] = self.reasoning_effort
+        if json_schema is not None:
+            body['response_format'] = {'type': 'json_schema', 'json_schema': json_schema}
+        payload = json.dumps(body).encode('utf-8')
         req = urllib.request.Request(
             f"{self.base_url.rstrip('/')}/chat/completions",
             data=payload,
@@ -113,12 +189,27 @@ class LLMClient:
             method='POST',
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as response:
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
                 data = json.loads(response.read().decode('utf-8'))
-                return data['choices'][0]['message']['content']
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode('utf-8', errors='ignore')
             raise RuntimeError(f'LLM request failed: {detail}') from exc
+        message = data['choices'][0]['message']
+        if message.get('refusal'):
+            raise RuntimeError(f"LLM refused: {message['refusal']}")
+        content = message.get('content')
+        if not isinstance(content, str):
+            raise RuntimeError('LLM response has no text content')
+        return content
+
+    @staticmethod
+    def _parse_json_object(raw: str) -> dict[str, Any] | None:
+        """Structured output should be exact JSON; _safe_json_loads is the last resort."""
+        try:
+            parsed = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            parsed = _safe_json_loads(raw or '')
+        return parsed if isinstance(parsed, dict) else None
 
     def _openai_next_reply(self, stage: str, user_message: str, code: str, language: str, session: dict[str, Any] | None, transcript: list[dict[str, Any]], problem: dict[str, Any] | None) -> tuple[str, str]:
         prompt = {
@@ -129,14 +220,14 @@ class LLMClient:
             'latest_user_message': user_message,
             'latest_code_draft': code[-2000:],
             'language': language,
-            'instruction': 'Respond naturally as a coding interviewer. Use the candidate message and code. If the message is just thanks/ok, react appropriately instead of ignoring context. Return strict JSON with keys reply and next_stage.'
+            'instruction': 'Respond naturally as a coding interviewer. Use the candidate message and code. If the message is just thanks/ok, react appropriately instead of ignoring context. Set next_stage to the stage the interview should be in after your reply.'
         }
         raw = self._openai_chat([
-            {'role': 'system', 'content': 'You are a sharp but supportive software engineering interviewer. Use the candidate input, not generic filler. Valid stages: ' + ', '.join(STAGES) + '. Return strict JSON only.'},
-            {'role': 'user', 'content': json.dumps(prompt)}
-        ])
-        parsed = _safe_json_loads(raw)
-        if not parsed or 'reply' not in parsed:
+            {'role': 'system', 'content': f"You are a sharp but supportive software engineering interviewer. Use the candidate input, not generic filler. Valid stages, in order: {', '.join(STAGES)}. Stay in the current stage or move forward; do not skip ahead without reason."},
+            {'role': 'user', 'content': json.dumps(prompt, default=str)}
+        ], json_schema=NEXT_REPLY_SCHEMA)
+        parsed = self._parse_json_object(raw)
+        if not parsed or not str(parsed.get('reply') or '').strip():
             raise RuntimeError('Invalid LLM response')
         proposed = parsed.get('next_stage')
         next_stage = STAGE_MACHINE.resolve(stage, proposed if isinstance(proposed, str) else None)
@@ -145,16 +236,18 @@ class LLMClient:
     def _openai_hint(self, stage: str, topic: str, problem: dict[str, Any] | None, transcript: list[dict[str, Any]], code: str) -> str:
         raw = self._openai_chat([
             {'role': 'system', 'content': 'You are an interviewer giving a concise non-spoiler hint. 1 to 3 sentences only.'},
-            {'role': 'user', 'content': json.dumps({'stage': stage, 'topic': topic, 'problem': problem, 'recent_transcript': transcript[-6:], 'latest_code_draft': code[-1200:]})}
+            {'role': 'user', 'content': json.dumps({'stage': stage, 'topic': topic, 'problem': problem, 'recent_transcript': transcript[-6:], 'latest_code_draft': code[-1200:]}, default=str)}
         ], temperature=0.2)
+        if not raw.strip():
+            raise RuntimeError('Empty hint')
         return raw.strip()
 
     def _openai_feedback(self, session: dict[str, Any], transcript: list[dict[str, Any]], code: str) -> dict[str, Any]:
         raw = self._openai_chat([
-            {'role': 'system', 'content': 'You are a fair mock interview evaluator. Return strict JSON only with keys overallScore, communicationScore, problemSolvingScore, technicalScore, strengths, improvements, missedEdgeCases, suggestedTopics, communicationFeedback, problemSolvingFeedback.'},
-            {'role': 'user', 'content': json.dumps({'session': session, 'transcript': transcript, 'code': code[-1800:]})}
-        ], temperature=0.2)
-        parsed = _safe_json_loads(raw)
+            {'role': 'system', 'content': 'You are a fair mock interview evaluator. Scores are integers from 0 to 100.'},
+            {'role': 'user', 'content': json.dumps({'session': session, 'transcript': transcript, 'code': code[-1800:]}, default=str)}
+        ], temperature=0.2, json_schema=FEEDBACK_SCHEMA)
+        parsed = self._parse_json_object(raw)
         if not parsed:
             raise RuntimeError('Invalid feedback JSON')
         return {
