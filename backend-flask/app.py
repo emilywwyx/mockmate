@@ -16,35 +16,7 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from db import get_connection, init_db  # noqa: E402  (reads MOCKMATE_DB_PATH from .env)
 from llm import LLMClient  # noqa: E402
-from llm import NEXT_STAGE  # noqa: E402
-from llm import STAGES as _STAGE_ORDER  # noqa: E402
-
-
-class _Stages:
-    """Stage order and transitions from llm.py, in one place for the routes."""
-
-    stages = tuple(_STAGE_ORDER)
-    initial = _STAGE_ORDER[0]
-    terminal = _STAGE_ORDER[-1]
-
-    @staticmethod
-    def index(stage: str) -> int:
-        return _STAGE_ORDER.index(stage)
-
-    @staticmethod
-    def is_valid(stage: str) -> bool:
-        return stage in NEXT_STAGE
-
-    @classmethod
-    def resolve(cls, current: str, proposed: str | None) -> str:
-        if not cls.is_valid(current):
-            current = cls.initial
-        if proposed in NEXT_STAGE:
-            return proposed
-        return NEXT_STAGE[current]
-
-
-STAGE_MACHINE = _Stages()
+from state_machine import STAGE_MACHINE  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -436,6 +408,23 @@ def update_settings() -> Any:
     conn.commit()
     conn.close()
     return jsonify(settings_response(ensure_settings()))
+
+
+@app.get("/api/stages")
+def get_stages() -> Any:
+    return jsonify({
+        "initial": STAGE_MACHINE.initial,
+        "terminal": STAGE_MACHINE.terminal,
+        "stages": [
+            {
+                "id": sid,
+                "label": STAGE_MACHINE.labels[sid],
+                "next": STAGE_MACHINE.next_stage[sid],
+                "allowed": sorted(STAGE_MACHINE.allowed[sid], key=STAGE_MACHINE.index),
+            }
+            for sid in STAGE_MACHINE.stages
+        ],
+    })
 
 
 @app.post("/api/interviews")

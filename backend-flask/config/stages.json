@@ -1,0 +1,42 @@
+{
+  "initial": "problem_introduction",
+  "terminal": "final_feedback",
+  "stages": [
+    {
+      "id": "problem_introduction",
+      "label": "Problem Introduction",
+      "next": "clarifying_questions",
+      "allowed": ["problem_introduction", "clarifying_questions", "approach_discussion"]
+    },
+    {
+      "id": "clarifying_questions",
+      "label": "Clarifying Questions",
+      "next": "approach_discussion",
+      "allowed": ["clarifying_questions", "approach_discussion"]
+    },
+    {
+      "id": "approach_discussion",
+      "label": "Approach Discussion",
+      "next": "coding_discussion",
+      "allowed": ["approach_discussion", "coding_discussion", "complexity_analysis"]
+    },
+    {
+      "id": "coding_discussion",
+      "label": "Coding Discussion",
+      "next": "complexity_analysis",
+      "allowed": ["coding_discussion", "complexity_analysis"]
+    },
+    {
+      "id": "complexity_analysis",
+      "label": "Complexity Analysis",
+      "next": "final_feedback",
+      "allowed": ["complexity_analysis", "final_feedback"]
+    },
+    {
+      "id": "final_feedback",
+      "label": "Final Feedback",
+      "next": "final_feedback",
+      "allowed": ["final_feedback"]
+    }
+  ]
+}

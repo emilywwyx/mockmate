@@ -11,22 +11,7 @@ from typing import Any
 
 from sample_data import DEFAULT_PROBLEM, PROBLEMS_BY_KEY
 
-STAGES = [
-    'problem_introduction',
-    'clarifying_questions',
-    'approach_discussion',
-    'coding_discussion',
-    'complexity_analysis',
-    'final_feedback',
-]
-NEXT_STAGE = {
-    'problem_introduction': 'clarifying_questions',
-    'clarifying_questions': 'approach_discussion',
-    'approach_discussion': 'coding_discussion',
-    'coding_discussion': 'complexity_analysis',
-    'complexity_analysis': 'final_feedback',
-    'final_feedback': 'final_feedback',
-}
+from state_machine import NEXT_STAGE, STAGE_MACHINE, STAGES
 
 ACK_WORDS = {'ok', 'okay', 'thanks', 'thank you', 'got it', 'sure', 'sounds good', 'cool', 'understood'}
 LOW_CONFIDENCE = {'i do not know', "i don't know", 'not sure', 'no idea', 'idk'}
@@ -147,16 +132,15 @@ class LLMClient:
             'instruction': 'Respond naturally as a coding interviewer. Use the candidate message and code. If the message is just thanks/ok, react appropriately instead of ignoring context. Return strict JSON with keys reply and next_stage.'
         }
         raw = self._openai_chat([
-            {'role': 'system', 'content': 'You are a sharp but supportive software engineering interviewer. Use the candidate input, not generic filler. Valid stages: problem_introduction, clarifying_questions, approach_discussion, coding_discussion, complexity_analysis, final_feedback. Return strict JSON only.'},
+            {'role': 'system', 'content': 'You are a sharp but supportive software engineering interviewer. Use the candidate input, not generic filler. Valid stages: ' + ', '.join(STAGES) + '. Return strict JSON only.'},
             {'role': 'user', 'content': json.dumps(prompt)}
         ])
         parsed = _safe_json_loads(raw)
         if not parsed or 'reply' not in parsed:
             raise RuntimeError('Invalid LLM response')
-        next_stage = parsed.get('next_stage') or NEXT_STAGE.get(stage, 'final_feedback')
-        if next_stage not in NEXT_STAGE:
-            next_stage = NEXT_STAGE.get(stage, 'final_feedback')
-        return str(parsed['reply']).strip(), str(next_stage)
+        proposed = parsed.get('next_stage')
+        next_stage = STAGE_MACHINE.resolve(stage, proposed if isinstance(proposed, str) else None)
+        return str(parsed['reply']).strip(), next_stage
 
     def _openai_hint(self, stage: str, topic: str, problem: dict[str, Any] | None, transcript: list[dict[str, Any]], code: str) -> str:
         raw = self._openai_chat([
