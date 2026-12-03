@@ -2,9 +2,6 @@
 
 MockMate is an AI mock interviewer for coding interviews. It takes you through a six-stage interview, from the problem statement to feedback, and keeps working when the LLM provider is slow or down.
 
-![MockMate screenshot](docs/screenshot.png)
-<!-- TODO: add a screenshot of the live interview page at docs/screenshot.png -->
-
 ## Features
 
 - **Six-stage interview workflow.** The stages are problem introduction, clarifying questions, approach, coding, complexity analysis and final feedback. A state machine moves the interview between them. The stages and the moves allowed between them live in [`backend-flask/config/stages.json`](backend-flask/config/stages.json), which is read and checked at startup. If the model proposes a stage the config does not allow, the interview stays in its current stage.
@@ -160,10 +157,6 @@ X-MockMate-Signature: sha256=<hex HMAC-SHA256(WEBHOOK_SECRET, "<timestamp>.<raw 
 ```
 
 Node rejects requests whose timestamp is more than 5 minutes off from its clock.
-
-## How I built this with AI tools
-
-I prototyped MockMate with Claude Code and Cursor. They drafted the code and the tests. I reviewed every change before keeping it, decided what to keep or rewrite, and ran the test suites and the full Docker flow myself. The AI-assisted parts include the JSON stage machine, structured output with the timeout fallback, the signed webhook and the pytest and `node:test` suites.
 
 ## Provenance
 
