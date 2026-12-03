@@ -7,3 +7,4 @@ backend-node/data/events.jsonl
 dist/
 .DS_Store
 backend-flask/*.db
+.pytest_cache/
