@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -7,13 +8,34 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, 'data');
-const EVENTS_FILE = path.join(DATA_DIR, 'events.jsonl');
+const EVENTS_FILE = process.env.EVENTS_FILE || path.join(DATA_DIR, 'events.jsonl');
+const MAX_SIGNATURE_AGE_SECONDS = 300;
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(path.dirname(EVENTS_FILE), { recursive: true });
 
-const app = express();
+export const app = express();
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+// Keep the raw bytes: the webhook signature is computed over them.
+app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+
+export function signPayload(secret, timestamp, rawBody) {
+  return 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex');
+}
+
+// Checks X-MockMate-Signature: sha256=HMAC_SHA256(WEBHOOK_SECRET, `${timestamp}.${rawBody}`),
+// with X-MockMate-Timestamp no more than 5 minutes from now (limits replays).
+function verifyWebhook(req) {
+  const secret = process.env.WEBHOOK_SECRET;
+  if (!secret) return 'webhook secret not configured';
+  const timestamp = req.get('X-MockMate-Timestamp') || '';
+  const signature = req.get('X-MockMate-Signature') || '';
+  if (!/^\d+$/.test(timestamp) || !signature) return 'missing signature';
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SIGNATURE_AGE_SECONDS) return 'stale timestamp';
+  const expected = Buffer.from(signPayload(secret, timestamp, req.rawBody || Buffer.alloc(0)));
+  const given = Buffer.from(signature);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return 'bad signature';
+  return null;
+}
 
 const starterTemplates = {
   Python: `def solve(nums, target):
@@ -51,6 +73,10 @@ app.get('/api/templates/:language', (req, res) => {
 });
 
 app.post('/api/events', (req, res) => {
+  const failure = verifyWebhook(req);
+  if (failure) {
+    return res.status(401).json({ error: 'Unauthorized', reason: failure });
+  }
   const { type, payload } = req.body || {};
   if (typeof type !== 'string' || !type || typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return res.status(400).json({ error: 'Body must be {"type": string, "payload": object}' });
@@ -85,7 +111,12 @@ app.post('/api/export/markdown', (req, res) => {
   res.json({ markdown: lines.join('\n') });
 });
 
-const port = process.env.PORT || 5001;
-app.listen(port, () => {
-  console.log(`MockMate Node service listening on port ${port}`);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  if (!process.env.WEBHOOK_SECRET) {
+    console.warn('WEBHOOK_SECRET is not set: POST /api/events will reject every event with 401.');
+  }
+  const port = process.env.PORT || 5001;
+  app.listen(port, () => {
+    console.log(`MockMate Node service listening on port ${port}`);
+  });
+}

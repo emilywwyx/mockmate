@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,6 +29,7 @@ CORS(app)
 llm = LLMClient()  # provider, model and key come from LLM_* / OPENAI_* env vars
 
 NODE_SERVICE_URL = os.getenv("NODE_SERVICE_URL", "http://127.0.0.1:5001").rstrip("/")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 STAGES = list(STAGE_MACHINE.stages)
 
@@ -59,15 +63,34 @@ def parse_minutes_label(minutes: int | None) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Events to the Node service
+# Events to the Node service (signed webhook)
 # ---------------------------------------------------------------------------
 
+def sign_webhook(secret: str, timestamp: str, body: bytes) -> str:
+    digest = hmac.new(secret.encode("utf-8"), timestamp.encode("utf-8") + b"." + body, hashlib.sha256)
+    return "sha256=" + digest.hexdigest()
+
+
 def emit_node_event(event_type: str, payload: dict[str, Any]) -> None:
-    """Send {type, payload} to the Node service. Best effort: never breaks the interview."""
+    """Send {type, payload} to the Node service, signed with HMAC-SHA256.
+
+    Event delivery is best effort: a missing secret or an unreachable Node
+    service never breaks the interview.
+    """
+    if not WEBHOOK_SECRET:
+        logger.warning("WEBHOOK_SECRET is not set; skipping event %s", event_type)
+        return
+    body = json.dumps({"type": event_type, "payload": payload}, separators=(",", ":")).encode("utf-8")
+    timestamp = str(int(time.time()))
     try:
         requests.post(
             f"{NODE_SERVICE_URL}/api/events",
-            json={"type": event_type, "payload": payload},
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-MockMate-Timestamp": timestamp,
+                "X-MockMate-Signature": sign_webhook(WEBHOOK_SECRET, timestamp, body),
+            },
             timeout=1.5,
         )
     except Exception as exc:

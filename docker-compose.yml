@@ -4,6 +4,8 @@ services:
     build: ./backend-node
     container_name: mockmate-node
     working_dir: /app
+    environment:
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
     volumes:
       - ./backend-node:/app
     command: sh -c "npm install && npm run dev"
@@ -21,6 +23,7 @@ services:
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - LLM_MODEL=${LLM_MODEL:-}
       - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-}
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
     volumes:
       - ./backend-flask:/app
     command: sh -c "pip install -r requirements.txt && python app.py"
