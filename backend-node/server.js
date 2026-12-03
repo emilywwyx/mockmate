@@ -51,11 +51,13 @@ app.get('/api/templates/:language', (req, res) => {
 });
 
 app.post('/api/events', (req, res) => {
-  const payload = {
-    ...req.body,
-    receivedAt: new Date().toISOString(),
-  };
-  fs.appendFileSync(EVENTS_FILE, JSON.stringify(payload) + '\n');
+  const { type, payload } = req.body || {};
+  if (typeof type !== 'string' || !type || typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    return res.status(400).json({ error: 'Body must be {"type": string, "payload": object}' });
+  }
+  const event = { type, payload, receivedAt: new Date().toISOString() };
+  fs.appendFileSync(EVENTS_FILE, JSON.stringify(event) + '\n');
+  return res.status(202).json({ accepted: true });
 });
 
 app.post('/api/export/markdown', (req, res) => {

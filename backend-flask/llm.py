@@ -52,6 +52,11 @@ def _safe_json_loads(raw: str) -> dict[str, Any] | None:
             return None
 
 
+def _session_date(session: dict[str, Any]) -> str:
+    started = session.get('startedAt') or session.get('started_at') or ''
+    return str(started).replace('T', ' ').split(' ')[0]
+
+
 def normalize_text(text: str) -> str:
     return ' '.join((text or '').lower().strip().split())
 
@@ -176,9 +181,9 @@ class LLMClient:
             'technicalScore': int(parsed.get('technicalScore', 78)),
             'topic': session['topic'],
             'difficulty': session['difficulty'],
-            'duration': session['duration'],
-            'durationUsed': session.get('durationUsed', session['duration']),
-            'date': session['startedAt'].split(' ')[0],
+            'duration': session.get('duration'),
+            'durationUsed': session.get('durationUsed') or session.get('duration'),
+            'date': _session_date(session),
             'strengths': list(parsed.get('strengths', ['Asked useful clarification questions', 'Structured the approach clearly'])),
             'improvements': list(parsed.get('improvements', ['Give more detail on complexity tradeoffs'])),
             'missedEdgeCases': list(parsed.get('missedEdgeCases', ['Empty input', 'Single element edge cases'])),
@@ -369,9 +374,9 @@ class LLMClient:
             'technicalScore': technical,
             'topic': session['topic'],
             'difficulty': session['difficulty'],
-            'duration': session['duration'],
+            'duration': session.get('duration'),
             'durationUsed': duration_used,
-            'date': session['startedAt'].split(' ')[0],
+            'date': _session_date(session),
             'strengths': strengths,
             'improvements': improvements,
             'missedEdgeCases': edge_cases,
